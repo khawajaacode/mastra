@@ -6469,9 +6469,27 @@ export class Run<
       }
     }
 
-    const suspendedStep = this.workflowSteps[steps?.[0] ?? ''];
+    let suspendedStep = this.workflowSteps[steps?.[0] ?? ''];
+    // A path that stops at a nested workflow step continues with the path stored in its suspend payload.
+    const nestedPath =
+      steps.length === 1
+        ? (snapshot?.context?.[steps[0]!] as any)?.suspendPayload?.__workflow_meta?.path
+        : steps.slice(1);
+    // No resumeData means a parent is continuing after its nested run was resumed directly.
+    const isNested =
+      params.resumeData !== undefined &&
+      Array.isArray(nestedPath) &&
+      nestedPath.length > 0 &&
+      (suspendedStep as any)?.component === 'WORKFLOW';
+    if (isNested) {
+      for (const stepId of nestedPath) {
+        suspendedStep = (suspendedStep as any)?.steps?.[stepId];
+      }
+    }
 
-    const resumeDataToUse = await this._validateResumeData(params.resumeData, suspendedStep);
+    const validatedResumeData = await this._validateResumeData(params.resumeData, suspendedStep);
+    // The nested run validates again, so pass it the raw data to avoid applying schema transforms twice.
+    const resumeDataToUse = isNested ? params.resumeData : validatedResumeData;
 
     let requestContextInput;
     if (params.retryCount && params.retryCount > 0 && params.requestContext) {
