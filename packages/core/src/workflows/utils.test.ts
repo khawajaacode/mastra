@@ -9,6 +9,7 @@
  *   - createDeprecationProxy   – warns once when a deprecated property is accessed
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod/v4';
 
 import {
   abortableSleep,
@@ -17,6 +18,7 @@ import {
   getResumeLabelsByStepId,
   getStepIds,
   hydrateSerializedStepErrors,
+  validateStepInput,
   waitForSuspendedSnapshot,
 } from './utils';
 
@@ -489,5 +491,58 @@ describe('abortableSleep', () => {
       expect(resolved).toBe(true);
       expect(vi.getTimerCount()).toBe(0);
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// validateStepInput
+// ---------------------------------------------------------------------------
+
+describe('validateStepInput', () => {
+  const run = (inputSchema: z.ZodType, prevOutput: unknown, validateInputs = true) =>
+    validateStepInput({ prevOutput, step: { inputSchema }, validateInputs });
+
+  it.each([
+    ['an empty object schema', z.object({})],
+    ['a schema whose optional keys are all absent', z.object({ a: z.string().optional() })],
+  ])('passes {} when %s strips every key', async (_name, schema) => {
+    const result = await run(schema, { secret: 'TOKEN' });
+
+    expect(result).toEqual({ inputData: {}, validationError: undefined });
+  });
+
+  it('keeps an empty object produced by a transform', async () => {
+    const schema = z.object({ secret: z.string() }).transform(() => ({}));
+
+    expect((await run(schema, { secret: 'TOKEN' })).inputData).toEqual({});
+  });
+
+  it('strips inherited and symbol keys too', async () => {
+    const prevOutput = Object.assign(Object.create({ inherited: 'TOKEN' }), { [Symbol('s')]: 'TOKEN' });
+    const { inputData } = await run(z.object({}), prevOutput);
+
+    expect(inputData).not.toBe(prevOutput);
+    expect(inputData.inherited).toBeUndefined();
+    expect(Reflect.ownKeys(inputData)).toEqual([]);
+  });
+
+  it.each([
+    ['Date', z.date(), new Date('2026-01-01T00:00:00Z')],
+    ['Map', z.map(z.string(), z.number()), new Map([['a', 1]])],
+    ['Set', z.set(z.number()), new Set([1])],
+  ])('keeps a %s, which has no own keys', async (_name, schema, value) => {
+    expect((await run(schema, value)).inputData).toEqual(value);
+  });
+
+  it('keeps unknown keys when the schema allows them', async () => {
+    expect((await run(z.looseObject({}), { extra: 1 })).inputData).toEqual({ extra: 1 });
+  });
+
+  it('still rejects unknown keys under a strict schema', async () => {
+    expect((await run(z.strictObject({}), { extra: 1 })).validationError).toBeDefined();
+  });
+
+  it('leaves the previous output alone when validation is off', async () => {
+    expect((await run(z.object({}), { extra: 1 }, false)).inputData).toEqual({ extra: 1 });
   });
 });
