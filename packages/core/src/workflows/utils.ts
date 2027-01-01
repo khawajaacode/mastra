@@ -80,12 +80,7 @@ export async function validateStepInput({
         { issues: validatedInput.issues },
       );
     } else {
-      const isEmptyObject =
-        validatedInput.data !== null &&
-        typeof validatedInput.data === 'object' &&
-        !Array.isArray(validatedInput.data) &&
-        Object.keys(validatedInput.data as Record<string, unknown>).length === 0;
-      inputData = isEmptyObject ? prevOutput : validatedInput.data;
+      inputData = validatedInput.data;
     }
   }
 
